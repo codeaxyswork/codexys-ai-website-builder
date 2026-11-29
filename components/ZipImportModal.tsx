@@ -106,25 +106,78 @@ export function ZipImportModal({
     if (!selectedFile || isUploading) return;
 
     setIsUploading(true);
-    setUploadProgress(10);
+    setUploadProgress(5);
     setError(null);
     setWarnings([]);
 
     try {
-      const formData = new FormData();
-      formData.append("file", selectedFile);
-      if (currentWebsiteId) {
-        formData.append("websiteId", currentWebsiteId);
-      }
-
-      setUploadProgress(40);
-
-      const response = await fetch("/api/websites/import-zip", {
+      // Step 1: Request authorized signed upload URL from Codeaxys API
+      const authResponse = await fetch("/api/websites/import-zip/authorize", {
         method: "POST",
-        body: formData,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fileName: selectedFile.name,
+          fileSize: selectedFile.size,
+          websiteId: currentWebsiteId || null,
+        }),
       });
 
-      setUploadProgress(85);
+      const authData = await authResponse.json();
+
+      if (!authResponse.ok || !authData.success) {
+        setError(authData.error || "Failed to authorize upload. Please check your plan limits.");
+        setIsUploading(false);
+        return;
+      }
+
+      setUploadProgress(15);
+
+      // Step 2: Direct browser-to-Supabase Storage upload
+      // Uploads directly to Supabase Storage, bypassing Vercel payload limit (4.5 MB)
+      // and natively supporting up to 50 MB archives
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("PUT", authData.signedUrl);
+        xhr.setRequestHeader("x-upsert", "true");
+
+        xhr.upload.onprogress = (event) => {
+          if (event.lengthComputable && event.total > 0) {
+            // Upload takes from 15% to 70% of total progress
+            const uploadPercent = Math.min(55, Math.round((event.loaded / event.total) * 55));
+            setUploadProgress(15 + uploadPercent);
+          }
+        };
+
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            resolve();
+          } else {
+            reject(new Error(`Storage direct upload failed with status ${xhr.status}: ${xhr.statusText}`));
+          }
+        };
+
+        xhr.onerror = () => reject(new Error("Network connection error during direct archive upload."));
+        xhr.ontimeout = () => reject(new Error("Direct upload timed out. Please check your internet connection."));
+
+        const formData = new FormData();
+        formData.append("", selectedFile);
+        xhr.send(formData);
+      });
+
+      setUploadProgress(75);
+
+      // Step 3: Trigger server-side validation, extraction, and website import
+      const response = await fetch("/api/websites/import-zip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          storagePath: authData.tempStoragePath,
+          websiteId: currentWebsiteId || null,
+          fileName: selectedFile.name,
+        }),
+      });
+
+      setUploadProgress(92);
 
       const data = await response.json();
 
@@ -148,7 +201,8 @@ export function ZipImportModal({
       });
     } catch (err: unknown) {
       console.error("ZIP Import Exception:", err);
-      setError("An unexpected network error occurred while uploading the ZIP archive.");
+      const message = err instanceof Error ? err.message : "An unexpected error occurred while uploading the ZIP archive.";
+      setError(message);
     } finally {
       setIsUploading(false);
     }

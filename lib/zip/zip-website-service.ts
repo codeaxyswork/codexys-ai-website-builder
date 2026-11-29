@@ -10,6 +10,7 @@ export interface ZipImportOptions {
   zipBuffer: Buffer;
   originalFileName: string;
   websiteId?: string | null; // Optional: overwrite an existing website
+  title?: string | null; // Optional: explicit website title
 }
 
 export interface ZipImportResponse {
@@ -62,7 +63,7 @@ function extractTitleFromHtml(htmlContent: string, fallbackName: string): string
 export async function importStaticWebsiteZip(
   options: ZipImportOptions
 ): Promise<ZipImportResponse> {
-  const { userId, zipBuffer, originalFileName, websiteId } = options;
+  const { userId, zipBuffer, originalFileName, websiteId, title: explicitTitle } = options;
   const adminClient = createAdminClient();
 
   // 1. Safe extraction and structure validation
@@ -134,7 +135,10 @@ export async function importStaticWebsiteZip(
 
   // 3. Locate homepage and derive title
   const indexPage = htmlPages.find((p) => p.path === "index.html" || p.path === "index.htm") || htmlPages[0];
-  const derivedTitle = extractTitleFromHtml(indexPage?.content || "", originalFileName);
+  const derivedTitle =
+    explicitTitle && explicitTitle.trim()
+      ? explicitTitle.trim().slice(0, 50)
+      : extractTitleFromHtml(indexPage?.content || "", originalFileName);
 
   const baseSlug = derivedTitle
     .toLowerCase()
