@@ -17,9 +17,11 @@ import { assemblePreviewDoc } from "@/lib/preview-helper";
 interface LivePreviewProps {
   files: GeneratedFile[];
   isGenerating: boolean;
+  websiteSlug?: string | null;
+  websiteId?: string | null;
 }
 
-export function LivePreview({ files }: LivePreviewProps) {
+export function LivePreview({ files, websiteSlug }: LivePreviewProps) {
   const [deviceMode, setDeviceMode] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [refreshKey, setRefreshKey] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -94,10 +96,12 @@ export function LivePreview({ files }: LivePreviewProps) {
     return primary?.content || "";
   }, [files]);
 
+  const baseHref = websiteSlug ? `/site/${websiteSlug}/` : undefined;
+
   // Assemble full standalone HTML for iframe srcDoc
   const assembledSrcDoc = useMemo(() => {
-    return assemblePreviewDoc(activeHtmlContent, cssFile, jsFile);
-  }, [activeHtmlContent, cssFile, jsFile]);
+    return assemblePreviewDoc(activeHtmlContent, cssFile, jsFile, false, baseHref);
+  }, [activeHtmlContent, cssFile, jsFile, baseHref]);
 
   const handleOpenNewTab = () => {
     if (!assembledSrcDoc) return;
@@ -148,7 +152,11 @@ export function LivePreview({ files }: LivePreviewProps) {
         <div className="hidden md:flex items-center gap-2 px-3 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-500 max-w-xs w-full">
           <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
           <span className="truncate font-mono text-[11px] text-slate-700">
-            {typeof window !== "undefined" ? `${window.location.origin}/preview` : "https://codexys-ai-website-builder.vercel.app/preview"}
+            {websiteSlug
+              ? `https://${websiteSlug}.codeaxys.com/${activeHtmlPath === "index.html" ? "" : activeHtmlPath}`
+              : typeof window !== "undefined"
+              ? `${window.location.origin}/preview`
+              : "https://codeaxys.com/preview"}
           </span>
         </div>
 

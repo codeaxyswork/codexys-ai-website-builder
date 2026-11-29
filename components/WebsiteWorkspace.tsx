@@ -5,12 +5,11 @@ import Link from "next/link";
 import {
   Wand2,
   Globe2,
-  Image as ImageIcon,
   CreditCard,
   ArrowUpRight,
-  LayoutGrid,
   ChevronRight,
   Sparkles,
+  FileArchive,
   X,
   Info,
 } from "lucide-react";
@@ -117,6 +116,33 @@ export function WebsiteWorkspace({ firstWebsiteId }: WebsiteWorkspaceProps) {
               </div>
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-indigo-700">
                 <span>Migrate Site</span>
+                <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+              </div>
+            </Link>
+
+            {/* Action 3: Import ZIP Website */}
+            <Link
+              href="/?import=zip"
+              className="group text-left bg-white hover:bg-purple-50/40 border border-slate-200 hover:border-purple-300 rounded-xl p-4 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between gap-3 cursor-pointer"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="w-10 h-10 rounded-xl bg-purple-600 text-white flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
+                  <FileArchive className="w-5 h-5" />
+                </div>
+                <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200">
+                  ZIP Archive
+                </span>
+              </div>
+              <div>
+                <h4 className="font-extrabold text-slate-900 text-sm group-hover:text-purple-700 transition-colors">
+                  Import ZIP Website
+                </h4>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  Upload an existing static HTML, CSS & JavaScript website archive and publish it instantly.
+                </p>
+              </div>
+              <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-purple-700">
+                <span>Upload ZIP</span>
                 <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </div>
             </Link>

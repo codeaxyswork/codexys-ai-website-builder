@@ -33,6 +33,7 @@ import {
   ShieldCheck,
   Building2,
   Code2,
+  FileArchive,
   UserCheck,
   Rocket,
 } from "lucide-react";
@@ -58,6 +59,7 @@ interface LandingViewProps {
   onAddImages: (files: FileList) => void;
   onRemoveImage: (id: string) => void;
   onSelectTemplate?: (templateId: string) => void;
+  onOpenZipImport?: () => void;
 }
 
 const DEFAULT_SAMPLE_PROMPT = "Create a premium luxury car showroom website called Velocity Motors.";
@@ -73,6 +75,7 @@ export function LandingView({
   onAddImages,
   onRemoveImage,
   onSelectTemplate,
+  onOpenZipImport,
 }: LandingViewProps) {
   const [isListening, setIsListening] = useState(false);
   const [selectedLang, setSelectedLang] = useState<string>("auto");
@@ -435,6 +438,19 @@ export function LandingView({
                       <Paperclip className="w-3.5 h-3.5 text-purple-600" />
                       <span>Attach Logo / Images</span>
                     </button>
+
+                    {onOpenZipImport && (
+                      <button
+                        type="button"
+                        onClick={onOpenZipImport}
+                        disabled={isGenerating}
+                        className="flex items-center gap-2 px-4 py-2 rounded-xl border border-purple-200 bg-purple-50/60 hover:bg-purple-100/70 hover:border-purple-300 text-xs font-bold text-purple-800 transition-all cursor-pointer shadow-2xs"
+                        title="Upload a static HTML/CSS/JS website ZIP archive"
+                      >
+                        <FileArchive className="w-3.5 h-3.5 text-purple-600" />
+                        <span>Import ZIP Website</span>
+                      </button>
+                    )}
 
                     <div className="hidden md:flex items-center gap-1.5 text-xs text-slate-500 font-semibold px-3 py-1.5 bg-slate-100/80 rounded-xl border border-slate-200/50">
                       <Zap className="w-3.5 h-3.5 text-purple-600 shrink-0" />

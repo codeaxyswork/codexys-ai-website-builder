@@ -4,6 +4,7 @@ import { assemblePublishedWebsite } from "@/lib/site-renderer";
 import { getCachedSiteData, setCachedSiteData, invalidateCachedSiteData } from "@/lib/site-cache";
 import { getWebsitePublicUrl, getWebsitePageUrl, getWebsitePreviewUrl } from "@/lib/domain-resolver";
 import { checkWebsitePublicVisibility, renderWebsiteSuspendedHTML } from "@/lib/lifecycle/website-lifecycle-engine";
+import { getMimeType } from "@/lib/zip/zip-extractor";
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
 export const revalidate = 0;
@@ -18,18 +19,6 @@ export async function GET(
     const pathSegments = subpath || [];
     const pathStr = pathSegments.join("/");
     const cleanSlug = slug.toLowerCase().trim().replace(/\/+$/, "");
-
-    // Fast-fail non-migrated static assets (CSS, JS, images, fonts) in 0.1ms to prevent server queue saturation
-    const isStaticAsset = /\.(css|js|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|map)$/i.test(pathStr) || pathStr.includes("wp-content/") || pathStr.includes("wp-includes/");
-    if (isStaticAsset) {
-      return new Response("", {
-        status: 404,
-        headers: {
-          "Content-Type": pathStr.endsWith(".css") ? "text/css" : pathStr.endsWith(".js") ? "application/javascript" : "text/plain",
-          "Cache-Control": "public, max-age=86400",
-        },
-      });
-    }
 
     const supabase = createAdminClient();
 
@@ -182,6 +171,68 @@ export async function GET(
       }
     }
 
+    // 2.7 Static Asset Serving (CSS, JS, images, fonts, icons, media, SVG, JSON)
+    const cleanAssetPath = decodeURIComponent(pathStr).replace(/^\/+/, "").trim();
+    const isStaticAsset = /\.(css|js|mjs|png|jpg|jpeg|gif|webp|svg|ico|woff|woff2|ttf|otf|eot|json|map|pdf|mp4|webm|mp3|txt|xml)$/i.test(cleanAssetPath);
+
+    if (isStaticAsset) {
+      // 1. Attempt to fetch asset from Supabase Storage bucket 'website-assets'
+      try {
+        const storagePath = `${website.id}/files/${cleanAssetPath}`;
+        const { data: fileBlob, error: downloadError } = await supabase.storage
+          .from("website-assets")
+          .download(storagePath);
+
+        if (fileBlob && !downloadError) {
+          const arrayBuffer = await fileBlob.arrayBuffer();
+          const mimeType = getMimeType(cleanAssetPath);
+          return new Response(arrayBuffer, {
+            status: 200,
+            headers: {
+              "Content-Type": mimeType,
+              "Cache-Control": "public, max-age=31536000, immutable",
+              "Access-Control-Allow-Origin": "*",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
+      } catch {
+        // Fallback to _raw_files check below
+      }
+
+      // 2. Fallback: check design_plan._raw_files (for in-memory text assets like CSS/JS)
+      if (Array.isArray(website.design_plan?._raw_files)) {
+        const rawMatch = website.design_plan._raw_files.find(
+          (f: { path?: string; content?: string }) =>
+            f.path === cleanAssetPath ||
+            f.path === pathStr ||
+            f.path === `/${cleanAssetPath}` ||
+            f.path?.toLowerCase() === cleanAssetPath.toLowerCase()
+        );
+        if (rawMatch && typeof rawMatch.content === "string") {
+          const mimeType = getMimeType(cleanAssetPath);
+          return new Response(rawMatch.content, {
+            status: 200,
+            headers: {
+              "Content-Type": mimeType,
+              "Cache-Control": "public, max-age=86400",
+              "Access-Control-Allow-Origin": "*",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
+      }
+
+      // Static asset not found in storage or design_plan
+      return new Response("", {
+        status: 404,
+        headers: {
+          "Content-Type": getMimeType(cleanAssetPath),
+          "Cache-Control": "public, max-age=3600",
+        },
+      });
+    }
+
     // 3. Build candidate path matches
     const cleanSubpath = pathStr.toLowerCase().trim().replace(/^\/+|\/+$/g, "");
     const bareSubpath = cleanSubpath.endsWith(".html") ? cleanSubpath.slice(0, -5) : cleanSubpath;
@@ -311,7 +362,7 @@ export async function GET(
         "Server-Timing": `total;dur=${totalDur}, web;dur=${webDur}, db;dur=${dataDur}, assemble;dur=${assembleDur}`,
       },
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("Public Subpage Render Route Error:", err);
     return new Response(render404HTML("Internal Server Error"), {
       status: 500,

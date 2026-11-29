@@ -216,7 +216,8 @@ export function assemblePreviewDoc(
   html: string = "",
   css: string = "",
   js: string = "",
-  isEditMode: boolean = false
+  isEditMode: boolean = false,
+  baseHref?: string
 ): string {
   if (!html) return "";
 
@@ -228,6 +229,17 @@ export function assemblePreviewDoc(
 
   if (isFullDoc) {
     let doc = html;
+
+    // Inject base href if provided for multi-file and relative asset resolution
+    if (baseHref && !doc.includes("<base ")) {
+      const cleanBase = baseHref.endsWith("/") ? baseHref : `${baseHref}/`;
+      const baseTag = `<base href="${cleanBase}">`;
+      if (doc.includes("<head>")) {
+        doc = doc.replace("<head>", `<head>\n  ${baseTag}`);
+      } else if (/<body/i.test(doc)) {
+        doc = doc.replace(/<body/i, `<head>\n  ${baseTag}\n</head>\n<body`);
+      }
+    }
 
     // Ensure external scripts don't block DOM parsing/ready state
     doc = doc.replace(/<script\b(?![^>]*\b(defer|async)\b)([^>]*\bsrc\s*=\s*[^>]+)>/gi, '<script defer $2>');

@@ -9,6 +9,7 @@ import { GenerationModal } from "@/components/GenerationModal";
 import { LivePreview } from "@/components/LivePreview";
 import { RightSidebar } from "@/components/RightSidebar";
 import { CodeaxysAIAssistant } from "@/components/CodeaxysAIAssistant";
+import { ZipImportModal } from "@/components/ZipImportModal";
 import { SaveState } from "@/components/SaveStatus";
 import { GeneratedFile, WebsitePlan, GenerationResponse, UploadedImage } from "@/lib/types";
 import { isValidTemplateId } from "@/lib/auth-redirect";
@@ -38,6 +39,7 @@ export function HomeClient({ initialTemplate, initialId }: HomeClientProps = {})
   >("idle");
   const [error, setError] = useState<string | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
+  const [isZipModalOpen, setIsZipModalOpen] = useState<boolean>(false);
 
   // Authentication State
   const [user, setUser] = useState<any>(null);
@@ -267,6 +269,10 @@ export function HomeClient({ initialTemplate, initialId }: HomeClientProps = {})
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+
+    if (searchParams.get("import") === "zip") {
+      setIsZipModalOpen(true);
+    }
 
     if (currentIdQuery && currentIdQuery !== loadedWebsiteIdRef.current) {
       loadedWebsiteIdRef.current = currentIdQuery;
@@ -530,6 +536,33 @@ export function HomeClient({ initialTemplate, initialId }: HomeClientProps = {})
     }
   };
 
+  const handleZipImportSuccess = (result: {
+    websiteId: string;
+    title: string;
+    slug: string;
+    files: GeneratedFile[];
+  }) => {
+    setCurrentWebsiteId(result.websiteId);
+    setPublishedSlug(result.slug);
+    setIsPublished(false);
+    setFiles(result.files);
+    setPlan({
+      websiteType: "imported_static",
+      brandIdentity: result.title,
+      designDirection: "Static Website Import",
+      colorPalette: [],
+      typographyDirection: "Custom Stylesheet",
+      layoutStrategy: "Original Archive Layout",
+      sections: [],
+    });
+    setSaveState("saved");
+    setError(null);
+    if (typeof window !== "undefined") {
+      const newUrl = `${window.location.pathname}?id=${result.websiteId}`;
+      window.history.replaceState({ path: newUrl }, "", newUrl);
+    }
+  };
+
   function formatCleanErrorMessage(err: any): string {
     let msg = typeof err === "string" ? err : err?.message || "An unexpected error occurred.";
     try {
@@ -595,11 +628,17 @@ export function HomeClient({ initialTemplate, initialId }: HomeClientProps = {})
             onAddImages={handleAddImages}
             onRemoveImage={handleRemoveImage}
             onSelectTemplate={handleSelectTemplate}
+            onOpenZipImport={() => setIsZipModalOpen(true)}
           />
         ) : (
           /* Workspace View: Light Preview Canvas + Collapsible White Right Sidebar */
           <>
-            <LivePreview files={files} isGenerating={isGenerating || isEditing} />
+            <LivePreview
+              files={files}
+              isGenerating={isGenerating || isEditing}
+              websiteSlug={publishedSlug}
+              websiteId={currentWebsiteId}
+            />
 
             <RightSidebar
               isOpen={isSidebarOpen}
@@ -628,6 +667,14 @@ export function HomeClient({ initialTemplate, initialId }: HomeClientProps = {})
 
       {/* Floating Codeaxys AI Personal Guide Assistant */}
       <CodeaxysAIAssistant onUsePrompt={(p) => setPrompt(p)} />
+
+      {/* ZIP Website Import Modal */}
+      <ZipImportModal
+        isOpen={isZipModalOpen}
+        onClose={() => setIsZipModalOpen(false)}
+        onImportSuccess={handleZipImportSuccess}
+        currentWebsiteId={currentWebsiteId}
+      />
     </div>
   );
 }
