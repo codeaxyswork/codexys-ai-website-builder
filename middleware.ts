@@ -12,8 +12,9 @@ export const config = {
      * - _next/static (static files)
      * - _next/image (image optimization files)
      * - favicon.ico (favicon file)
-     * - public asset files (png, jpg, svg, etc.)
+     * Note: Image assets (png, jpg, svg, etc.) are matched so tenant subdomains
+     * can rewrite them to /site/[slug]/[...subpath] cleanly.
      */
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico).*)",
   ],
 };

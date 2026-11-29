@@ -3,6 +3,37 @@ import { NextResponse, type NextRequest } from "next/server";
 import { resolveServerPostAuthRedirect } from "@/lib/auth-redirect";
 
 export async function updateSession(request: NextRequest) {
+  // Fast-path: Skip auth session overhead for static image/font files on the main platform domain
+  const earlyPathname = request.nextUrl.pathname;
+  const isStaticAssetExt = /\.(?:svg|png|jpg|jpeg|gif|webp|ico|woff|woff2|ttf|otf)$/i.test(earlyPathname);
+  if (isStaticAssetExt) {
+    const rawHost = (request.headers.get("x-forwarded-host") || request.headers.get("host") || "")
+      .split(":")[0]
+      .toLowerCase()
+      .trim();
+    const rawAppDom = (
+      process.env.APP_DOMAIN ||
+      process.env.NEXT_PUBLIC_APP_DOMAIN ||
+      "codeaxys.com"
+    ).toLowerCase().trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+    const baseDom = (rawAppDom && !rawAppDom.includes("localhost") && !rawAppDom.includes("vercel.app")) ? rawAppDom : "codeaxys.com";
+    const isMainHost =
+      !rawHost ||
+      rawHost === baseDom ||
+      rawHost === `www.${baseDom}` ||
+      rawHost === "codeaxys.com" ||
+      rawHost === "www.codeaxys.com" ||
+      rawHost.endsWith(".vercel.app") ||
+      rawHost === "localhost" ||
+      rawHost === "127.0.0.1";
+    const hasTestSubdomain = Boolean(
+      request.headers.get("x-test-subdomain") || request.nextUrl.searchParams.get("__test_subdomain")
+    );
+    if (isMainHost && !hasTestSubdomain) {
+      return NextResponse.next();
+    }
+  }
+
   let supabaseResponse = NextResponse.next({
     request,
   });
