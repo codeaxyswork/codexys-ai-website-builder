@@ -79,8 +79,11 @@ export function assemblePublishedWebsite(params: RenderSiteParams): string {
     }
   }
 
-  // 2. Inject CSS styles into <head>
-  if (css) {
+  const hasLocalStylesheet = /<link\b[^>]*\brel=["']stylesheet["'][^>]*\bhref=["'](?!https?:\/\/|\/\/)[^"']+["'][^>]*>/i.test(html);
+  const hasLocalScript = /<script\b[^>]*\bsrc=["'](?!https?:\/\/|\/\/)[^"']+["'][^>]*>/i.test(html);
+
+  // 2. Inject CSS styles into <head> (skip if HTML already links a local stylesheet)
+  if (css && !hasLocalStylesheet) {
     const styleBlock = `<style>\n/* PUBLISHED WEBSITE STYLES */\n${css}\n</style>`;
     if (html.includes("</head>")) {
       html = html.replace("</head>", `${styleBlock}\n</head>`);
@@ -91,17 +94,19 @@ export function assemblePublishedWebsite(params: RenderSiteParams): string {
     }
   }
 
-  // 3. Inject JS interactivity script before </body>
-  const scriptBlock = `<script>
+  // 3. Inject JS interactivity script before </body> (skip if HTML already loads a local script)
+  if (js && !hasLocalScript) {
+    const scriptBlock = `<script>
 // PUBLISHED WEBSITE INTERACTIVITY
 try {
 ${js}
 } catch (e) { console.error("Site Script Error:", e); }
 </script>`;
-  if (html.includes("</body>")) {
-    html = html.replace("</body>", `${scriptBlock}\n</body>`);
-  } else {
-    html = `${html}\n${scriptBlock}`;
+    if (html.includes("</body>")) {
+      html = html.replace("</body>", `${scriptBlock}\n</body>`);
+    } else {
+      html = `${html}\n${scriptBlock}`;
+    }
   }
 
   // 4. Inject SEO Metadata, Open Graph, Twitter Cards, Schema, Analytics & GTM
