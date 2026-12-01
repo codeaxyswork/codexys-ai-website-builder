@@ -222,8 +222,8 @@ export async function GET(
               status: 200,
               headers: {
                 "Content-Type": mimeType,
-                "Cache-Control": "public, max-age=31536000, immutable",
-                "CDN-Cache-Control": "public, s-maxage=31536000",
+                "Cache-Control": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
+                "CDN-Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400",
                 "Access-Control-Allow-Origin": "*",
                 "X-Content-Type-Options": "nosniff",
               },
