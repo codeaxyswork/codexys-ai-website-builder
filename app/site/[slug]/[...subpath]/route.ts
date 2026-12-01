@@ -22,15 +22,42 @@ export async function GET(
 
     const supabase = createAdminClient();
 
-    // 2. Fetch website lookup by published_slug OR slug OR custom_domain
+    const cleanAssetPath = decodeURIComponent(pathStr).replace(/^\/+/, "").trim();
+    const isStaticAsset = /\.(css|js|mjs|png|jpg|jpeg|gif|webp|svg|ico|woff|woff2|ttf|otf|eot|json|map|pdf|mp4|webm|mp3|txt|xml)$/i.test(cleanAssetPath);
+
+    // 2. Fetch website lookup by published_slug OR slug OR custom_domain (cached for 60s on published sites)
     const rootDomainSlug = cleanSlug.startsWith("www.") ? cleanSlug.slice(4) : cleanSlug;
+    const metaCacheKey = `site_meta_${cleanSlug}`;
 
     const tWebStart = performance.now();
-    const { data: website, error: websiteErr } = await supabase
-      .from("websites")
-      .select("id, user_id, title, published_slug, slug, custom_domain, custom_domain_verified, custom_domain_status, www_domain_configured, is_published, design_plan, created_at")
-      .or(`published_slug.eq.${cleanSlug},slug.eq.${cleanSlug},custom_domain.eq.${cleanSlug},custom_domain.eq.${rootDomainSlug}`)
-      .maybeSingle();
+    type CachedWebsiteRecord = {
+      id: string;
+      user_id: string;
+      title: string;
+      published_slug?: string | null;
+      slug?: string | null;
+      custom_domain?: string | null;
+      custom_domain_verified?: boolean | null;
+      custom_domain_status?: string | null;
+      www_domain_configured?: boolean | null;
+      is_published: boolean;
+      design_plan?: { migration?: { domain?: string; originalUrl?: string }; _raw_files?: Array<{ path?: string; content?: string }> } | null;
+      created_at?: string;
+    };
+    let website = getCachedSiteData<CachedWebsiteRecord>(metaCacheKey);
+    let websiteErr: unknown = null;
+    if (!website) {
+      const res = await supabase
+        .from("websites")
+        .select("id, user_id, title, published_slug, slug, custom_domain, custom_domain_verified, custom_domain_status, www_domain_configured, is_published, design_plan, created_at")
+        .or(`published_slug.eq.${cleanSlug},slug.eq.${cleanSlug},custom_domain.eq.${cleanSlug},custom_domain.eq.${rootDomainSlug}`)
+        .maybeSingle();
+      website = res.data;
+      websiteErr = res.error;
+      if (website && website.is_published) {
+        setCachedSiteData(metaCacheKey, website, 60000);
+      }
+    }
     const tWebEnd = performance.now();
 
     if (websiteErr || !website) {
@@ -48,14 +75,16 @@ export async function GET(
       isPreview = urlObj.searchParams.get("preview") === "true" || urlObj.searchParams.get("preview") === "1";
     } catch {}
 
-    try {
-      const authSupabase = await createClient();
-      const { data: authData } = await authSupabase.auth.getUser();
-      if (authData?.user?.id && authData.user.id === website.user_id) {
-        isOwner = true;
+    if (!isStaticAsset || !website.is_published) {
+      try {
+        const authSupabase = await createClient();
+        const { data: authData } = await authSupabase.auth.getUser();
+        if (authData?.user?.id && authData.user.id === website.user_id) {
+          isOwner = true;
+        }
+      } catch {
+        // Non-owner
       }
-    } catch {
-      // Non-owner
     }
 
     // Security Check: If website is unpublished draft, allow access ONLY to authenticated owner OR when preview parameter is present
@@ -68,8 +97,9 @@ export async function GET(
       }
     }
 
-    // Lifecycle & Suspension Gate: If published, verify public visibility (10-day trial or active paid plan)
-    if (website.is_published) {
+    // Lifecycle & Suspension Gate: If published HTML page, verify public visibility (10-day trial or active paid plan)
+    // Skip for static assets so public CSS/JS/images/fonts don't pay DB subscription query overhead per file
+    if (website.is_published && !isStaticAsset) {
       const visibility = await checkWebsitePublicVisibility(website, supabase);
       if (!visibility.isPubliclyVisible) {
         // Evict any stale cache for this website so suspended sites cannot be served from cache
@@ -92,15 +122,19 @@ export async function GET(
 
     // Memory Cache Check: Only serve cached HTML if website is verified publicly visible (or owner/preview)
     const cacheKey = `subpage_${cleanSlug}_${pathStr.toLowerCase().trim().replace(/^\/+|\/+$/g, "")}`;
-    const cachedHtml = !isPreview ? getCachedSiteData<string>(cacheKey) : null;
+    const cachedHtml = !isPreview && !isStaticAsset ? getCachedSiteData<string>(cacheKey) : null;
     if (cachedHtml) {
       const dur = (performance.now() - t0).toFixed(1);
       console.log(`[PUBLIC_SUBPAGE_CACHE_HIT] slug=${slug} subpath=${pathStr} total=${dur}ms`);
+      const isPublicCacheable = website.is_published && !isPreview && !isOwner;
       return new Response(cachedHtml, {
         status: 200,
         headers: {
           "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "no-cache, no-store, must-revalidate",
+          "Cache-Control": isPublicCacheable
+            ? "public, max-age=60, s-maxage=300, stale-while-revalidate=86400"
+            : "private, no-cache, no-store, must-revalidate",
+          ...(isPublicCacheable ? { "CDN-Cache-Control": "public, s-maxage=300, stale-while-revalidate=86400" } : {}),
           "X-Content-Type-Options": "nosniff",
           "X-Frame-Options": "SAMEORIGIN",
           "Server-Timing": `total;dur=${dur}, cache;dur=0`,
@@ -172,29 +206,29 @@ export async function GET(
     }
 
     // 2.7 Static Asset Serving (CSS, JS, images, fonts, icons, media, SVG, JSON)
-    const cleanAssetPath = decodeURIComponent(pathStr).replace(/^\/+/, "").trim();
-    const isStaticAsset = /\.(css|js|mjs|png|jpg|jpeg|gif|webp|svg|ico|woff|woff2|ttf|otf|eot|json|map|pdf|mp4|webm|mp3|txt|xml)$/i.test(cleanAssetPath);
-
     if (isStaticAsset) {
-      // 1. Attempt to fetch asset from Supabase Storage bucket 'website-assets'
+      // 1. Stream directly from Supabase Storage public CDN URL (avoids buffering binary in function memory)
       try {
         const storagePath = `${website.id}/files/${cleanAssetPath}`;
-        const { data: fileBlob, error: downloadError } = await supabase.storage
+        const { data: pubData } = supabase.storage
           .from("website-assets")
-          .download(storagePath);
+          .getPublicUrl(storagePath);
 
-        if (fileBlob && !downloadError) {
-          const arrayBuffer = await fileBlob.arrayBuffer();
-          const mimeType = getMimeType(cleanAssetPath);
-          return new Response(arrayBuffer, {
-            status: 200,
-            headers: {
-              "Content-Type": mimeType,
-              "Cache-Control": "public, max-age=31536000, immutable",
-              "Access-Control-Allow-Origin": "*",
-              "X-Content-Type-Options": "nosniff",
-            },
-          });
+        if (pubData?.publicUrl) {
+          const storageRes = await fetch(pubData.publicUrl);
+          if (storageRes.ok && storageRes.body) {
+            const mimeType = getMimeType(cleanAssetPath);
+            return new Response(storageRes.body, {
+              status: 200,
+              headers: {
+                "Content-Type": mimeType,
+                "Cache-Control": "public, max-age=31536000, immutable",
+                "CDN-Cache-Control": "public, s-maxage=31536000",
+                "Access-Control-Allow-Origin": "*",
+                "X-Content-Type-Options": "nosniff",
+              },
+            });
+          }
         }
       } catch {
         // Fallback to _raw_files check below
@@ -352,11 +386,15 @@ export async function GET(
 
     console.log(`[PUBLIC_SUBPAGE_METRICS] slug=${slug} subpath=${pathStr} total=${totalDur}ms webLookup=${webDur}ms pageFetch=${dataDur}ms assemble=${assembleDur}ms`);
 
+    const isPublicCacheable = website.is_published && !isPreview && !isOwner;
     return new Response(renderedDoc, {
       status: 200,
       headers: {
         "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "Cache-Control": isPublicCacheable
+          ? "public, max-age=60, s-maxage=300, stale-while-revalidate=86400"
+          : "private, no-cache, no-store, must-revalidate",
+        ...(isPublicCacheable ? { "CDN-Cache-Control": "public, s-maxage=300, stale-while-revalidate=86400" } : {}),
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": "SAMEORIGIN",
         "Server-Timing": `total;dur=${totalDur}, web;dur=${webDur}, db;dur=${dataDur}, assemble;dur=${assembleDur}`,

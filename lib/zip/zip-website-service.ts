@@ -3,6 +3,7 @@ import { createAdminClient } from "@/utils/supabase/server";
 import { extractStaticWebsiteZip, ZipExtractionResult } from "./zip-extractor";
 import { getUserUsage } from "@/lib/billing";
 import { invalidateUserCache } from "@/lib/cache";
+import { invalidateCachedSiteData } from "@/lib/site-cache";
 import { GeneratedFile } from "@/lib/types";
 
 export interface ZipImportOptions {
@@ -192,13 +193,15 @@ export async function importStaticWebsiteZip(
     "";
 
   let targetWebsiteId = websiteId;
+  let existingSlug: string | null = null;
+  let existingPublishedSlug: string | null = null;
 
   // 6. Create or update website record
   if (targetWebsiteId) {
     // Verify ownership
     const { data: existingWeb, error: findErr } = await adminClient
       .from("websites")
-      .select("id, user_id")
+      .select("id, user_id, slug, published_slug")
       .eq("id", targetWebsiteId)
       .eq("user_id", userId)
       .maybeSingle();
@@ -219,6 +222,9 @@ export async function importStaticWebsiteZip(
         errors: ["Website not found or access denied."],
       };
     }
+
+    existingSlug = existingWeb.slug || null;
+    existingPublishedSlug = existingWeb.published_slug || null;
 
     const fullPlan = {
       websiteType: "imported_static",
@@ -393,14 +399,16 @@ export async function importStaticWebsiteZip(
     }
   }
 
-  // Invalidate cache for this user so dashboard immediately reflects new storage & site count
+  // Invalidate cache for this user and published site so updates reflect immediately
   invalidateUserCache(userId);
+  if (existingSlug) invalidateCachedSiteData(existingSlug);
+  if (existingPublishedSlug) invalidateCachedSiteData(existingPublishedSlug);
 
   return {
     success: true,
     websiteId: targetWebsiteId || undefined,
     title: derivedTitle,
-    slug: cleanSlug,
+    slug: existingPublishedSlug || existingSlug || cleanSlug,
     files: generatedFiles,
     stats: {
       totalFiles: files.length,

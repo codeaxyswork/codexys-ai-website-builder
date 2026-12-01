@@ -3,10 +3,10 @@ import { NextResponse, type NextRequest } from "next/server";
 import { resolveServerPostAuthRedirect } from "@/lib/auth-redirect";
 
 export async function updateSession(request: NextRequest) {
-  // Fast-path: Skip auth session overhead for static image/font files on the main platform domain
+  // Fast-path: Skip auth session overhead for static asset files on both main platform & tenant subdomains
   const earlyPathname = request.nextUrl.pathname;
-  const isStaticAssetExt = /\.(?:svg|png|jpg|jpeg|gif|webp|ico|woff|woff2|ttf|otf)$/i.test(earlyPathname);
-  if (isStaticAssetExt) {
+  const isStaticAssetExt = /\.(?:css|js|mjs|svg|png|jpg|jpeg|gif|webp|ico|woff|woff2|ttf|otf|eot|json|map|pdf)$/i.test(earlyPathname);
+  if (isStaticAssetExt && !earlyPathname.startsWith("/_next") && !earlyPathname.startsWith("/api") && !earlyPathname.startsWith("/site")) {
     const rawHost = (request.headers.get("x-forwarded-host") || request.headers.get("host") || "")
       .split(":")[0]
       .toLowerCase()
@@ -26,11 +26,33 @@ export async function updateSession(request: NextRequest) {
       rawHost.endsWith(".vercel.app") ||
       rawHost === "localhost" ||
       rawHost === "127.0.0.1";
-    const hasTestSubdomain = Boolean(
-      request.headers.get("x-test-subdomain") || request.nextUrl.searchParams.get("__test_subdomain")
-    );
-    if (isMainHost && !hasTestSubdomain) {
+    const testSubdomain = request.headers.get("x-test-subdomain") || request.nextUrl.searchParams.get("__test_subdomain");
+    if (isMainHost && !testSubdomain) {
       return NextResponse.next();
+    }
+
+    // Tenant subdomain or custom domain static asset: rewrite directly without Supabase auth roundtrip
+    let targetSlug = testSubdomain ? testSubdomain.toLowerCase().trim() : rawHost;
+    if (!testSubdomain && (rawHost.endsWith(`.${baseDom}`) || rawHost.endsWith(".codeaxys.com"))) {
+      const matchedDom = rawHost.endsWith(`.${baseDom}`) ? baseDom : "codeaxys.com";
+      const sub = rawHost.slice(0, -(matchedDom.length + 1)).trim();
+      if (sub && sub !== "www" && sub !== "app" && sub !== "api" && sub !== "admin") {
+        targetSlug = sub;
+      }
+    }
+
+    if (targetSlug) {
+      const requestHeaders = new Headers(request.headers);
+      requestHeaders.set("x-codeaxys-internal-rewrite", "true");
+      requestHeaders.set("x-codeaxys-tenant-host", testSubdomain ? `${targetSlug}.codeaxys.com` : rawHost);
+
+      const url = request.nextUrl.clone();
+      url.pathname = `/site/${targetSlug}${earlyPathname}`;
+      return NextResponse.rewrite(url, {
+        request: {
+          headers: requestHeaders,
+        },
+      });
     }
   }
 

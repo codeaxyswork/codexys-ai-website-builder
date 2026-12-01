@@ -19,15 +19,39 @@ export async function GET(
 
     const supabase = createAdminClient();
 
-    // 1. Fetch website lookup by published_slug OR slug OR custom_domain
+    // 1. Fetch website lookup by published_slug OR slug OR custom_domain (cached for 60s on published sites)
     const rootDomainSlug = cleanSlug.startsWith("www.") ? cleanSlug.slice(4) : cleanSlug;
+    const metaCacheKey = `site_meta_${cleanSlug}`;
 
     const tWebStart = performance.now();
-    const { data: website, error: websiteErr } = await supabase
-      .from("websites")
-      .select("id, user_id, title, published_slug, slug, custom_domain, custom_domain_verified, custom_domain_status, www_domain_configured, is_published, design_plan, created_at")
-      .or(`published_slug.eq.${cleanSlug},slug.eq.${cleanSlug},custom_domain.eq.${cleanSlug},custom_domain.eq.${rootDomainSlug}`)
-      .maybeSingle();
+    type CachedWebsiteRecord = {
+      id: string;
+      user_id: string;
+      title: string;
+      published_slug?: string | null;
+      slug?: string | null;
+      custom_domain?: string | null;
+      custom_domain_verified?: boolean | null;
+      custom_domain_status?: string | null;
+      www_domain_configured?: boolean | null;
+      is_published: boolean;
+      design_plan?: { migration?: { domain?: string; originalUrl?: string }; _raw_files?: Array<{ path?: string; content?: string }> } | null;
+      created_at?: string;
+    };
+    let website = getCachedSiteData<CachedWebsiteRecord>(metaCacheKey);
+    let websiteErr: unknown = null;
+    if (!website) {
+      const res = await supabase
+        .from("websites")
+        .select("id, user_id, title, published_slug, slug, custom_domain, custom_domain_verified, custom_domain_status, www_domain_configured, is_published, design_plan, created_at")
+        .or(`published_slug.eq.${cleanSlug},slug.eq.${cleanSlug},custom_domain.eq.${cleanSlug},custom_domain.eq.${rootDomainSlug}`)
+        .maybeSingle();
+      website = res.data;
+      websiteErr = res.error;
+      if (website && website.is_published) {
+        setCachedSiteData(metaCacheKey, website, 60000);
+      }
+    }
     const tWebEnd = performance.now();
 
     if (websiteErr || !website) {
@@ -93,11 +117,15 @@ export async function GET(
     if (cachedHtml) {
       const dur = (performance.now() - t0).toFixed(1);
       console.log(`[PUBLIC_SITE_CACHE_HIT] slug=${slug} total=${dur}ms`);
+      const isPublicCacheable = website.is_published && !isPreview && !isOwner;
       return new Response(cachedHtml, {
         status: 200,
         headers: {
           "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "no-cache, no-store, must-revalidate",
+          "Cache-Control": isPublicCacheable
+            ? "public, max-age=60, s-maxage=300, stale-while-revalidate=86400"
+            : "private, no-cache, no-store, must-revalidate",
+          ...(isPublicCacheable ? { "CDN-Cache-Control": "public, s-maxage=300, stale-while-revalidate=86400" } : {}),
           "X-Content-Type-Options": "nosniff",
           "X-Frame-Options": "SAMEORIGIN",
           "Server-Timing": `total;dur=${dur}, cache;dur=0`,
@@ -232,17 +260,21 @@ export async function GET(
 
     console.log(`[PUBLIC_SITE_METRICS] slug=${slug} total=${totalDur}ms webLookup=${webDur}ms pageFetch=${dataDur}ms assemble=${assembleDur}ms`);
 
+    const isPublicCacheable = website.is_published && !isPreview && !isOwner;
     return new Response(renderedDoc, {
       status: 200,
       headers: {
         "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "Cache-Control": isPublicCacheable
+          ? "public, max-age=60, s-maxage=300, stale-while-revalidate=86400"
+          : "private, no-cache, no-store, must-revalidate",
+        ...(isPublicCacheable ? { "CDN-Cache-Control": "public, s-maxage=300, stale-while-revalidate=86400" } : {}),
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": "SAMEORIGIN",
         "Server-Timing": `total;dur=${totalDur}, web;dur=${webDur}, db;dur=${dataDur}, assemble;dur=${assembleDur}`,
       },
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("Public Site Render Route Error:", err);
     return new Response(render404HTML("Internal Server Error"), {
       status: 500,
