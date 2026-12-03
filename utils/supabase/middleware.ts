@@ -117,12 +117,15 @@ export async function updateSession(request: NextRequest) {
       },
     });
 
+    const hasAuthCookie = request.cookies.getAll().some((c) => c.name.startsWith("sb-"));
     let user: import("@supabase/supabase-js").User | null = null;
-    try {
-      const { data } = await supabase.auth.getUser();
-      user = data?.user || null;
-    } catch {
-      // Ignore user fetch errors in middleware
+    if (hasAuthCookie) {
+      try {
+        const { data } = await supabase.auth.getUser();
+        user = data?.user || null;
+      } catch {
+        // Ignore user fetch errors in middleware
+      }
     }
 
     const pathname = request.nextUrl.pathname;

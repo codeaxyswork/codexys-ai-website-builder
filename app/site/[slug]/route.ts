@@ -69,14 +69,17 @@ export async function GET(
       isPreview = urlObj.searchParams.get("preview") === "true" || urlObj.searchParams.get("preview") === "1";
     } catch {}
 
-    try {
-      const authSupabase = await createClient();
-      const { data: authData } = await authSupabase.auth.getUser();
-      if (authData?.user?.id && authData.user.id === website.user_id) {
-        isOwner = true;
+    const hasAuthCookie = (request.headers.get("cookie") || "").includes("sb-");
+    if (hasAuthCookie) {
+      try {
+        const authSupabase = await createClient();
+        const { data: authData } = await authSupabase.auth.getUser();
+        if (authData?.user?.id && authData.user.id === website.user_id) {
+          isOwner = true;
+        }
+      } catch {
+        // Non-owner
       }
-    } catch {
-      // Non-owner
     }
 
     // Security Check: If website is unpublished draft, allow access ONLY to authenticated owner OR when preview parameter is present
@@ -123,9 +126,9 @@ export async function GET(
         headers: {
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": isPublicCacheable
-            ? "public, max-age=60, s-maxage=300, stale-while-revalidate=86400"
+            ? "public, max-age=60, s-maxage=3600, stale-while-revalidate=604800"
             : "private, no-cache, no-store, must-revalidate",
-          ...(isPublicCacheable ? { "CDN-Cache-Control": "public, s-maxage=300, stale-while-revalidate=86400" } : {}),
+          ...(isPublicCacheable ? { "CDN-Cache-Control": "public, s-maxage=3600, stale-while-revalidate=604800" } : {}),
           "X-Content-Type-Options": "nosniff",
           "X-Frame-Options": "SAMEORIGIN",
           "Server-Timing": `total;dur=${dur}, cache;dur=0`,
@@ -266,9 +269,9 @@ export async function GET(
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": isPublicCacheable
-          ? "public, max-age=60, s-maxage=300, stale-while-revalidate=86400"
+          ? "public, max-age=60, s-maxage=3600, stale-while-revalidate=604800"
           : "private, no-cache, no-store, must-revalidate",
-        ...(isPublicCacheable ? { "CDN-Cache-Control": "public, s-maxage=300, stale-while-revalidate=86400" } : {}),
+        ...(isPublicCacheable ? { "CDN-Cache-Control": "public, s-maxage=3600, stale-while-revalidate=604800" } : {}),
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": "SAMEORIGIN",
         "Server-Timing": `total;dur=${totalDur}, web;dur=${webDur}, db;dur=${dataDur}, assemble;dur=${assembleDur}`,
